@@ -51,10 +51,18 @@ These rules mirror the app's `buildFuelNodes` and `buildVisitorCentres`. If thos
 them here too.
 
 ```bash
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.txt
 python -m unittest discover -s tests
 python build.py                     # downloads each extract, about 1.2 GB for Québec
 python build.py --pbf-dir <dir>     # reuses extracts already in <dir>, named like quebec.osm.pbf
+```
+
+`requirements.txt` is generated: it lists the two packages of `requirements.in` and everything
+they bring, each with its hashes, and the build installs nothing that doesn't match one. After
+a change to `requirements.in`, rebuild it with [pip-tools](https://pip-tools.readthedocs.io/):
+
+```bash
+pip-compile --generate-hashes --strip-extras --output-file requirements.txt requirements.in
 ```
 
 ## Adding a region

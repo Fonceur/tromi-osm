@@ -9,8 +9,9 @@ on:
     - cron: "43 7 * * 2"
   workflow_dispatch:
 
+# Read-only by default. Only the publish job, which installs nothing, can push.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build
@@ -28,8 +29,10 @@ jobs:
           python-version: "3.13"
           cache: pip
 
+      # Every package, the two in requirements.in and what they bring, must match a
+      # hash in requirements.txt, so a release swapped on PyPI installs nothing.
       - name: Install
-        run: pip install -r requirements.txt
+        run: pip install --require-hashes -r requirements.txt
 
       - name: Unit tests
         run: python -m unittest discover -s tests
@@ -38,6 +41,29 @@ jobs:
       # serving the last good file.
       - name: Build
         run: python build.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: data
+          path: data/
+          retention-days: 1
+          if-no-files-found: error
+
+  # Its own job, so the token that can push never sits beside the packages pip
+  # installed: this one runs the checkout, the download and git, nothing else.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: data
+          path: data
 
       # Weekly commits also keep the schedule alive past GitHub's 60-day rule.
       - name: Publish
@@ -49,6 +75,6 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -q -m "amenities: $(python -c "import json; print(json.load(open('data/qc/amenities.json'))['osm_timestamp'])")"
+          git commit -q -m "amenities: $(python3 -c "import json; print(json.load(open('data/qc/amenities.json'))['osm_timestamp'])")"
           git pull -q --rebase
           git push -q

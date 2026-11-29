@@ -7,7 +7,8 @@ updates:
     schedule:
       interval: weekly
 
-  # requirements.txt pins the build's two packages by version.
+  # requirements.in pins the build's two packages by version. requirements.txt is
+  # pip-compile's output from it: every package they bring, each with its hashes.
   - package-ecosystem: pip
     directory: /
     schedule:
