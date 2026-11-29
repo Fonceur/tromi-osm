@@ -6,3 +6,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+
+  # requirements.txt pins the build's two packages by version.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
