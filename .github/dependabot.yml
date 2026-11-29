@@ -1,0 +1,8 @@
+# The workflow's actions are pinned to commit SHAs, so nothing updates them but
+# these pull requests, which move the SHA and its version comment together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
