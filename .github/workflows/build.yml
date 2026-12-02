@@ -20,7 +20,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The extract's download has taken 2 to over 20 minutes from GitHub's runners: the
+    # 2026-12-02 run was cut off at the old 20. The Build step prints its progress.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

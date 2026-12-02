@@ -1,7 +1,9 @@
+import io
 import json
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -173,6 +175,67 @@ class Main(unittest.TestCase):
         self.regions(QC, dict(QC, code="on", floors={"fuel": 999, "visitor_centres": 1}))
         self.assertEqual(self.run_main(), 1)
         self.assertFalse((self.root / "data").exists())
+
+
+
+class FakeResponse(io.BytesIO):
+    def __init__(self, body, length=True):
+        super().__init__(body)
+        self.headers = {"Content-Length": str(len(body))} if length else {}
+
+
+class Download(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target = Path(tmp.name) / "quebec.osm.pbf"
+        for name, value in (("PROGRESS_EVERY", 4 << 20), ("RETRY_WAIT_SECONDS", 7)):
+            patcher = mock.patch.object(build, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        sleep = mock.patch.object(build.time, "sleep")
+        self.sleep = sleep.start()
+        self.addCleanup(sleep.stop)
+
+    def download(self, *answers):
+        """Runs download() with urlopen answering each of `answers` in turn; returns stdout."""
+        with mock.patch.object(build.urllib.request, "urlopen", side_effect=answers) as urlopen, \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            build.download(QC, self.target)
+        self.urlopen = urlopen
+        return out.getvalue()
+
+    def test_writes_the_body_and_reports_progress_then_the_total(self):
+        body = bytes(10 << 20)
+        lines = self.download(FakeResponse(body)).splitlines()
+        self.assertEqual(self.target.read_bytes(), body)
+        self.assertEqual([line.split(",")[0] for line in lines[:2]],
+                         ["  4 of 10 MB (40%)", "  8 of 10 MB (80%)"])
+        self.assertIn("quebec-latest.osm.pbf: 10 MB in", lines[2])
+        self.assertEqual(len(lines), 3)
+
+    def test_progress_without_a_content_length(self):
+        lines = self.download(FakeResponse(bytes(5 << 20), length=False)).splitlines()
+        self.assertTrue(lines[0].startswith("  4 MB, "), lines[0])
+
+    def test_a_failed_connection_is_tried_once_more(self):
+        unreachable = urllib.error.URLError(OSError(101, "Network is unreachable"))
+        out = self.download(unreachable, FakeResponse(b"pbf"))
+        self.assertEqual(self.target.read_bytes(), b"pbf")
+        self.assertEqual(self.urlopen.call_count, 2)
+        self.sleep.assert_called_once_with(7)
+        self.assertIn("trying again in 7 s", out)
+
+    def test_a_second_failed_connection_fails_the_run(self):
+        unreachable = urllib.error.URLError(OSError(101, "Network is unreachable"))
+        with self.assertRaises(urllib.error.URLError):
+            self.download(unreachable, unreachable)
+
+    def test_an_http_error_is_not_retried(self):
+        refused = urllib.error.HTTPError("url", 429, "Too Many Requests", {}, None)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.download(refused, FakeResponse(b"pbf"))
+        self.sleep.assert_not_called()
 
 
 if __name__ == "__main__":

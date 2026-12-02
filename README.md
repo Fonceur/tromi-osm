@@ -53,7 +53,7 @@ them here too.
 ```bash
 pip install --require-hashes -r requirements.txt
 python -m unittest discover -s tests
-python build.py                     # downloads each extract, about 1.2 GB for Québec
+python build.py                     # downloads each extract, about 1.2 GB for Québec, with progress every 100 MB
 python build.py --pbf-dir <dir>     # reuses extracts already in <dir>, named like quebec.osm.pbf
 ```
 

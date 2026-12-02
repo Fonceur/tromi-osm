@@ -13,9 +13,10 @@ Keep the tag rules in step with the app's `buildFuelNodes` and `buildVisitorCent
 """
 import argparse
 import json
-import shutil
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -28,6 +29,14 @@ SCHEMA = json.loads((ROOT / "schema" / "amenities.schema.json").read_text(encodi
 GEOFABRIK = "https://download.geofabrik.de"
 USER_AGENT = "tromi-osm/1.0 (https://github.com/Fonceur/tromi-osm)"
 EXTENSION = "osm.pbf"
+
+# The download is the slow part: Québec's extract is about 1.2 GB, and from GitHub's runners
+# it has taken 2 to over 20 minutes. Progress lines show where a slow run's time went.
+PROGRESS_EVERY = 100 * 1000 * 1000
+# A connection that fails outright (2026-11-17: "Network is unreachable") gets one more try.
+# An HTTP error is the server's answer, so it isn't retried.
+CONNECT_ATTEMPTS = 2
+RETRY_WAIT_SECONDS = 60
 
 SCHEMA_VERSION = 1
 LICENSE = "ODbL-1.0"
@@ -164,8 +173,45 @@ def extract_name(region):
 def download(region, target):
     url = f"{GEOFABRIK}/{region['extract']}-latest.osm.pbf"
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=120) as response, target.open("wb") as out:
-        shutil.copyfileobj(response, out, 1 << 20)
+    for attempt in range(1, CONNECT_ATTEMPTS + 1):
+        try:
+            response = urllib.request.urlopen(request, timeout=120)
+        except urllib.error.HTTPError:
+            raise
+        except OSError as e:
+            if attempt == CONNECT_ATTEMPTS:
+                raise
+            print(f"{url}: {e}; trying again in {RETRY_WAIT_SECONDS} s", flush=True)
+            time.sleep(RETRY_WAIT_SECONDS)
+            continue
+        with response, target.open("wb") as out:
+            copy_with_progress(response, out, url)
+        return
+
+
+def copy_with_progress(response, out, label):
+    """Copies the body, printing a line every PROGRESS_EVERY bytes and one at the end."""
+    total = int(response.headers.get("Content-Length") or 0)
+    start = time.monotonic()
+    done, next_line = 0, PROGRESS_EVERY
+    while chunk := response.read(1 << 20):
+        out.write(chunk)
+        done += len(chunk)
+        if done >= next_line:
+            print(progress_line(done, total, time.monotonic() - start), flush=True)
+            next_line += PROGRESS_EVERY
+    elapsed = time.monotonic() - start
+    print(f"{label}: {done / 1e6:,.0f} MB in {elapsed / 60:.1f} min, "
+          f"{rate(done, elapsed)}", flush=True)
+
+
+def progress_line(done, total, elapsed):
+    of = f" of {total / 1e6:,.0f} MB ({done / total:.0%})" if total else " MB"
+    return f"  {done / 1e6:,.0f}{of}, {rate(done, elapsed)}"
+
+
+def rate(done, elapsed):
+    return f"{done / 1e6 / elapsed:.1f} MB/s" if elapsed > 0 else "— MB/s"
 
 
 def build_all(regions, pbf_dir, fetch):
