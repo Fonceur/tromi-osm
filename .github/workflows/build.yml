@@ -3,10 +3,13 @@ name: Build extract
 # Once a week: Geofabrik warns that abusive clients get whole IP ranges blocked, and
 # GitHub runners share theirs. Off the hour on purpose, because GitHub delays or
 # drops scheduled runs under load, worst at the top of the hour. A dropped run only
-# ages the file by another week.
+# ages the file by another week. Saturdays since 2026-12-02 (Tuesdays before): the extract
+# came down at about 6 to 21 MB/s on the four weekend runs and 0.9 to 2.0 MB/s on the five
+# weekday ones (estimated from the Build step's time), and a run GitHub starts a day late
+# still lands on the weekend.
 on:
   schedule:
-    - cron: "43 7 * * 2"
+    - cron: "43 7 * * 6"
   workflow_dispatch:
 
 # Read-only by default. Only the publish job, which installs nothing, can push.
