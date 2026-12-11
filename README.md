@@ -13,10 +13,10 @@ other data is joined into it. The plan lives in the app's private repo.
 https://fonceur.github.io/tromi-osm/data/qc/amenities.json
 ```
 
-`.github/workflows/build.yml` runs `build.py` once a week. It downloads the
-[Geofabrik extract](https://download.geofabrik.de/north-america/canada/quebec.html) for each
-region in `regions.json`, keeps what the app's two Overpass queries returned, and commits the
-result. Pages serves it with an ETag, so a client can revalidate with `If-None-Match`.
+`.github/workflows/build.yml` runs `build.py` on Wednesdays and Saturdays. From the
+[Geofabrik extract](https://download.geofabrik.de/north-america/canada/quebec.html) of each
+region in `regions.json`, it keeps what the app's two Overpass queries returned, and commits
+the result. Pages serves it with an ETag, so a client can revalidate with `If-None-Match`.
 
 ```json
 {"schema":1,
@@ -50,11 +50,38 @@ file the schema refuses. It publishes nothing, so Pages keeps serving the last g
 These rules mirror the app's `buildFuelNodes` and `buildVisitorCentres`. If those change, change
 them here too.
 
+## Where a run's extract comes from
+
+Québec's extract is about 1.2 GB, and Geofabrik has sent it to GitHub's runners at anywhere from
+about 1 to 21 MB/s. So the workflow keeps the last run's extract in the Actions cache
+(`build.py --cache-dir extracts`), and each run either:
+
+- **brings it up to date** from Geofabrik's daily change files, a few MB, with
+  `pyosmium-up-to-date` from the `osmium` package. On 2026-12-11, nine days of change files took
+  the 12-01 extract to exactly the objects of Geofabrik's 12-10 extract; or
+- **downloads it in full**, which happens:
+  - when there's no cached extract;
+  - 28 days after its last full download, recorded beside it in `quebec.json`;
+  - when its header names no Geofabrik change files;
+  - when the update doesn't end cleanly within 10 minutes.
+
+Each run saves its own cache entry, `extracts-<run id>-<attempt>`, only after a good build, and
+restores the newest one; GitHub evicts the old ones. To force a full download before the 28 days
+are up, delete the repo's caches. That drops the pip cache too, which only slows the next
+install:
+
+```bash
+gh cache delete --all -R Fonceur/tromi-osm
+```
+
+## Running it
+
 ```bash
 pip install --require-hashes -r requirements.txt
 python -m unittest discover -s tests
 python build.py                     # downloads each extract, about 1.2 GB for Québec, with progress every 100 MB
 python build.py --pbf-dir <dir>     # reuses extracts already in <dir>, named like quebec.osm.pbf
+python build.py --cache-dir <dir>   # keeps each extract in <dir> between runs, updated from the change files
 ```
 
 `requirements.txt` is generated: it lists the two packages of `requirements.in` and everything
