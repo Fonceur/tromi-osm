@@ -1,2 +1,3 @@
 *.pbf
 __pycache__/
+extracts/

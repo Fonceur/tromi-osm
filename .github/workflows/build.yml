@@ -1,15 +1,16 @@
 name: Build extract
 
-# Once a week: Geofabrik warns that abusive clients get whole IP ranges blocked, and
-# GitHub runners share theirs. Off the hour on purpose, because GitHub delays or
-# drops scheduled runs under load, worst at the top of the hour. A dropped run only
-# ages the file by another week. Saturdays since 2026-12-02 (Tuesdays before): the extract
-# came down at about 6 to 21 MB/s on the four weekend runs and 0.9 to 2.0 MB/s on the five
-# weekday ones (estimated from the Build step's time), and a run GitHub starts a day late
-# still lands on the weekend.
+# Wednesdays and Saturdays. Most runs download only Geofabrik's change files since the
+# last run, a few MB, and the whole 1.2 GB extract only every 28 days (see the Build
+# step), so this asks less of Geofabrik than the weekly full download did: Geofabrik warns
+# that abusive clients get whole IP ranges blocked, and GitHub runners share theirs.
+# Twice a week also keeps the cached extract in use. 07:43 UTC usually comes after the
+# hours Geofabrik publishes the night's change file, and is off the hour on purpose, because
+# GitHub delays or drops scheduled runs under load, worst at the top of the hour. A
+# dropped run only ages the file by a few days.
 on:
   schedule:
-    - cron: "43 7 * * 6"
+    - cron: "43 7 * * 3,6"
   workflow_dispatch:
 
 # Read-only by default. Only the publish job, which installs nothing, can push.
@@ -23,8 +24,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # The extract's download has taken 2 to over 20 minutes from GitHub's runners: the
-    # 2026-12-02 run was cut off at the old 20. The Build step prints its progress.
+    # A full download has taken 2 to over 20 minutes from GitHub's runners (the 2026-12-02
+    # run was cut off at the old 20), and it can follow an update stopped at its own 10.
+    # The Build step prints its progress.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,10 +44,24 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests
 
-      # Exits non-zero below a floor, so nothing below this step runs and Pages keeps
-      # serving the last good file.
+      # The last run's extract and the record of its last full download. Each run saves
+      # its own entry and this restores the newest one. The old ones are left to GitHub to
+      # evict, so the job's token stays read-only. With none, the Build step downloads the
+      # extract in full; the cache only saves time, so its errors never fail the run.
+      - name: Restore the extract
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: extracts
+          key: extracts-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: extracts-
+
+      # Brings the extract up to date from Geofabrik's change files, or downloads it in
+      # full: with no cached extract, 28 days after the last full download, or when the
+      # update doesn't end cleanly (build.py's `extract`). Exits non-zero below a floor, so
+      # nothing below this step runs and Pages keeps serving the last good file.
       - name: Build
-        run: python build.py
+        run: python build.py --cache-dir extracts
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -53,6 +69,14 @@ jobs:
           path: data/
           retention-days: 1
           if-no-files-found: error
+
+      # Only after a good build, so an extract that fell below a floor is never kept.
+      - name: Save the extract
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: extracts
+          key: extracts-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Its own job, so the token that can push never sits beside the packages pip
   # installed: this one runs the checkout, the download and git, nothing else.

@@ -3,7 +3,9 @@
 
 Each run downloads a region's Geofabrik extract, keeps what the app's two Overpass
 queries returned, and writes `data/<region>/amenities.json`. A file under its
-region's floors fails the run, which leaves the last good one in place.
+region's floors fails the run, which leaves the last good one in place. With
+`--cache-dir`, a run instead brings the last run's extract up to date from Geofabrik's
+daily change files, and downloads it in full only when it has to (`extract`).
 
 Positions are bounding-box centres, as Overpass's `out center` gives, taken from a
 relation's members rather than an assembled area: a mistagged multipolygon can't be
@@ -12,7 +14,9 @@ assembled, and Overpass still gave it a centre.
 Keep the tag rules in step with the app's `buildFuelNodes` and `buildVisitorCentres`.
 """
 import argparse
+import datetime as dt
 import json
+import subprocess
 import sys
 import tempfile
 import time
@@ -37,6 +41,19 @@ PROGRESS_EVERY = 100 * 1000 * 1000
 # An HTTP error is the server's answer, so it isn't retried.
 CONNECT_ATTEMPTS = 2
 RETRY_WAIT_SECONDS = 60
+
+# With --cache-dir: Québec's change files come to about 0.4 to 1.3 MB a day, and applying
+# nine of them to the 12-01 extract gave Geofabrik's 12-10 extract object for object, in
+# 25 s (2026-12-11). A full download every 28 days anyway, so nothing an update might get
+# wrong lasts long. pyosmium-up-to-date refuses a file over 90 days old.
+FULL_DOWNLOAD_EVERY = dt.timedelta(days=28)
+# The update's own limit, so a hung server still leaves time for the full download within
+# the job's 45 minutes.
+UPDATE_TIMEOUT_SECONDS = 10 * 60
+SOCKET_TIMEOUT_SECONDS = 60
+# pyosmium-up-to-date's entry point, run by this same interpreter: its module has no
+# `__main__`, and this needs no PATH lookup.
+UPDATER = "import sys; from osmium.tools.pyosmium_up_to_date import main; sys.exit(main())"
 
 SCHEMA_VERSION = 1
 LICENSE = "ODbL-1.0"
@@ -214,32 +231,149 @@ def rate(done, elapsed):
     return f"{done / 1e6 / elapsed:.1f} MB/s" if elapsed > 0 else "— MB/s"
 
 
-def build_all(regions, pbf_dir, fetch):
-    """{code: file text}. One failure raises, so a bad run publishes no region."""
+def record_name(region):
+    """The file beside a cached extract that says when it was last downloaded in full."""
+    return f"{Path(region['extract']).name}.json"
+
+
+def replication_state(pbf):
+    """(change-file URL, sequence number) from an extract's header, "" for what it lacks.
+
+    Raises RuntimeError when the file can't be read.
+    """
+    reader = osmium.io.Reader(str(pbf), osmium.osm.osm_entity_bits.NOTHING)
+    try:
+        header = reader.header()
+        return (header.get("osmosis_replication_base_url", ""),
+                header.get("osmosis_replication_sequence_number", ""))
+    finally:
+        reader.close()
+
+
+def last_full_download(record):
+    """When the record says the extract was last downloaded in full, or None."""
+    try:
+        text = record.read_text(encoding="utf-8")
+        when = dt.datetime.fromisoformat(json.loads(text)["downloaded"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return when if when.tzinfo else None
+
+
+def why_full_download(pbf, record, now):
+    """Why the cached extract can't be brought up to date, or None when it can.
+
+    pyosmium-up-to-date is called only on a Geofabrik header with a sequence number:
+    with no URL it would apply the whole planet's changes, and Batch 1 proved only the
+    sequence path. pyosmium writes the URL back with a trailing slash, so it's a prefix.
+    """
+    if not pbf.exists():
+        return "no cached extract"
+    downloaded = last_full_download(record)
+    if downloaded is None:
+        return "no record of its last full download"
+    if now - downloaded >= FULL_DOWNLOAD_EVERY:
+        return f"its last full download was {(now - downloaded).days} days ago"
+    try:
+        url, sequence = replication_state(pbf)
+    except RuntimeError as e:
+        return f"its header can't be read ({e})"
+    if not url.startswith(GEOFABRIK + "/"):
+        return f"its header names no Geofabrik change files ({url or 'no URL'})"
+    if not sequence.isdigit():
+        return "its header has no sequence number"
+    return None
+
+
+def update(pbf):
+    """Brings the extract up to date with pyosmium-up-to-date. True only on a clean exit 0.
+
+    Anything else leaves `pbf` as it was. Exit 1 is either a partial update, which the
+    tool still writes to its output, or a file it couldn't read; 3 and 254 are errors.
+    Exit 0 with no output means the extract was already current.
+    """
+    updated = pbf.with_name(f"updated-{pbf.name}")  # the tool reads the format from the name
+    updated.unlink(missing_ok=True)
+    command = [sys.executable, "-c", UPDATER, "-v",
+               "--socket-timeout", str(SOCKET_TIMEOUT_SECONDS), "-o", str(updated), str(pbf)]
+    start = time.monotonic()
+    try:
+        code = subprocess.run(command, timeout=UPDATE_TIMEOUT_SECONDS).returncode
+        ended = f"exit {code}"
+    except subprocess.TimeoutExpired:
+        code, ended = None, "stopped at the time limit"
+    print(f"{pbf.name}: update {ended} in {time.monotonic() - start:.0f} s", flush=True)
+    if code != 0:
+        updated.unlink(missing_ok=True)
+        return False
+    if updated.exists():
+        updated.replace(pbf)
+    return True
+
+
+def extract(region, cache_dir, now):
+    """The region's extract in `cache_dir`, brought up to date, or else downloaded in full.
+
+    Anything but a clean update leads to the full download, recorded beside the extract
+    so that the next one comes FULL_DOWNLOAD_EVERY later.
+    """
+    pbf = cache_dir / extract_name(region)
+    record = cache_dir / record_name(region)
+    reason = why_full_download(pbf, record, now)
+    if reason is None:
+        before = replication_state(pbf)[1]
+        if update(pbf):
+            print(f"{pbf.name}: sequence {before} to {replication_state(pbf)[1]}", flush=True)
+            return pbf
+        reason = "the update failed"
+    print(f"{pbf.name}: full download, {reason}", flush=True)
+    record.unlink(missing_ok=True)
+    download(region, pbf)
+    record.write_text(json.dumps({"downloaded": now.isoformat(timespec="seconds")}) + "\n",
+                      encoding="utf-8")
+    print(f"{pbf.name}: sequence {replication_state(pbf)[1] or 'none'}", flush=True)
+    return pbf
+
+
+def build_all(regions, pbf_dir, mode, now=None):
+    """{code: file text}. One failure raises, so a bad run publishes no region.
+
+    `mode` is "read" (the extracts already in `pbf_dir`), "download" (each one downloaded,
+    then deleted once built) or "cache" (each kept in `pbf_dir` between runs: `extract`).
+    """
     built = {}
     for region in regions:
         pbf = pbf_dir / extract_name(region)
-        if fetch:
+        if mode == "download":
             download(region, pbf)
+        elif mode == "cache":
+            extract(region, pbf_dir, now)
         built[region["code"]] = render(build_region(region, str(pbf)))
-        if fetch:
+        if mode == "download":
             pbf.unlink()
     return built
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--pbf-dir", type=Path,
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--pbf-dir", type=Path,
                         help="read extracts already in this directory instead of downloading")
+    source.add_argument("--cache-dir", type=Path,
+                        help="keep each extract here between runs, brought up to date from "
+                             "Geofabrik's change files")
     args = parser.parse_args(argv)
 
     regions = json.loads((ROOT / "regions.json").read_text(encoding="utf-8"))
     try:
         if args.pbf_dir:
-            built = build_all(regions, args.pbf_dir, fetch=False)
+            built = build_all(regions, args.pbf_dir, "read")
+        elif args.cache_dir:
+            args.cache_dir.mkdir(parents=True, exist_ok=True)
+            built = build_all(regions, args.cache_dir, "cache", dt.datetime.now(dt.timezone.utc))
         else:
             with tempfile.TemporaryDirectory() as scratch:
-                built = build_all(regions, Path(scratch), fetch=True)
+                built = build_all(regions, Path(scratch), "download")
     except BelowFloor as e:
         print(f"::error::Nothing published: {e}")
         return 1

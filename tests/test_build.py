@@ -1,5 +1,7 @@
+import datetime as dt
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -7,12 +9,16 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
+import osmium
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import build  # noqa: E402
 
 FIXTURE = str(Path(__file__).resolve().parent / "fixture.osm")
 QC = {"code": "qc", "extract": "north-america/canada/quebec",
       "floors": {"fuel": 1, "visitor_centres": 1}}
+UPDATES = "https://download.geofabrik.de/north-america/canada/quebec/updates"
+NOW = dt.datetime(2026, 12, 12, 7, 43, tzinfo=dt.timezone.utc)
 
 
 def by_id(elements):
@@ -175,6 +181,213 @@ class Main(unittest.TestCase):
         self.regions(QC, dict(QC, code="on", floors={"fuel": 999, "visitor_centres": 1}))
         self.assertEqual(self.run_main(), 1)
         self.assertFalse((self.root / "data").exists())
+
+    def test_a_cache_dir_keeps_the_extract_and_its_record_for_the_next_run(self):
+        self.regions(QC)
+        cache = self.root / "cache"
+
+        def fetch(region, target):
+            target.write_bytes(Path(FIXTURE).read_bytes())
+
+        with mock.patch.object(build, "EXTENSION", "osm"), \
+                mock.patch.object(build, "download", side_effect=fetch), \
+                mock.patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(build.main(["--cache-dir", str(cache)]), 0)
+        self.assertTrue((cache / "quebec.osm").exists())
+        self.assertIsNotNone(build.last_full_download(cache / "quebec.json"))
+        written = json.loads((self.root / "data" / "qc" / "amenities.json").read_text("utf-8"))
+        self.assertEqual(len(written["fuel"]), 5)
+
+    def test_a_cache_dir_and_a_pbf_dir_are_one_or_the_other(self):
+        with mock.patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):
+            build.main(["--pbf-dir", str(self.pbf_dir), "--cache-dir", str(self.root / "cache")])
+
+
+def write_extract(path, url=UPDATES, sequence="4998", node_id=1):
+    """A one-node extract whose header names `url` and `sequence`, each left out when empty."""
+    header = osmium.io.Header()
+    for key, value in (("osmosis_replication_base_url", url),
+                       ("osmosis_replication_sequence_number", sequence),
+                       ("osmosis_replication_timestamp", "2026-12-10T21:21:06Z")):
+        if value:
+            header.set(key, value)
+    writer = osmium.SimpleWriter(str(path), header=header, overwrite=True)
+    writer.add_node(osmium.osm.mutable.Node(id=node_id, version=1, location=(-73.6, 45.5),
+                                            tags={"amenity": "fuel"}))
+    writer.close()
+
+
+class Extract(unittest.TestCase):
+    """--cache-dir: the cached extract brought up to date, or else downloaded in full."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cache = Path(tmp.name)
+        self.pbf = self.cache / "quebec.osm.pbf"
+        self.record = self.cache / "quebec.json"
+        self.updated = self.cache / "updated-quebec.osm.pbf"
+        # A full download is node 2, an update's output node 3 at sequence 4999.
+        for name, patcher in (
+                ("download", mock.patch.object(
+                    build, "download", side_effect=lambda region, target: write_extract(
+                        target, sequence="4998", node_id=2))),
+                ("run", mock.patch.object(build.subprocess, "run")),
+                ("out", mock.patch("sys.stdout", new_callable=io.StringIO))):
+            setattr(self, name, patcher.start())
+            self.addCleanup(patcher.stop)
+        self.exits(0)
+
+    def exits(self, code, writes=False):
+        """The update ends with `code`, having written its output first if `writes`."""
+        def run(command, timeout):
+            if writes:
+                write_extract(Path(command[command.index("-o") + 1]), sequence="4999", node_id=3)
+            return subprocess.CompletedProcess(command, code)
+        self.run.side_effect = run
+
+    def cached(self, days_ago=3, **header):
+        write_extract(self.pbf, **header)
+        downloaded = NOW - dt.timedelta(days=days_ago)
+        self.record.write_text(json.dumps({"downloaded": downloaded.isoformat()}), "utf-8")
+
+    def extract(self):
+        self.assertEqual(build.extract(QC, self.cache, NOW), self.pbf)
+
+    def node_ids(self):
+        return [obj.id for obj in osmium.FileProcessor(str(self.pbf))]
+
+    def assert_downloaded(self, reason):
+        self.download.assert_called_once_with(QC, self.pbf)
+        self.assertEqual(self.node_ids(), [2])
+        self.assertEqual(build.last_full_download(self.record), NOW)
+        self.assertFalse(self.updated.exists())
+        self.assertIn(f"full download, {reason}", self.out.getvalue())
+
+    def test_no_cached_extract_is_downloaded_in_full_and_recorded(self):
+        self.extract()
+        self.run.assert_not_called()
+        self.assert_downloaded("no cached extract")
+
+    def test_an_extract_with_no_record_of_its_download_is_downloaded_again(self):
+        write_extract(self.pbf)
+        self.extract()
+        self.run.assert_not_called()
+        self.assert_downloaded("no record of its last full download")
+
+    def test_a_record_that_cant_be_read_counts_as_none(self):
+        naive = '{"downloaded": "2026-12-10T07:43:00"}'
+        for text in ("not json", "{}", "[]", '{"downloaded": "yesterday"}', naive):
+            with self.subTest(text=text):
+                self.cached()
+                self.record.write_text(text, "utf-8")
+                self.download.reset_mock()
+                self.out.seek(0)
+                self.out.truncate()
+                self.extract()
+                self.assert_downloaded("no record of its last full download")
+
+    def test_27_days_after_the_last_full_download_it_is_updated(self):
+        self.cached(days_ago=27)
+        self.extract()
+        self.run.assert_called_once()
+        self.download.assert_not_called()
+
+    def test_28_days_after_the_last_full_download_it_is_downloaded_again(self):
+        self.cached(days_ago=28)
+        self.extract()
+        self.run.assert_not_called()
+        self.assert_downloaded("its last full download was 28 days ago")
+
+    def test_a_failed_full_download_leaves_no_record_to_update_from(self):
+        self.cached(days_ago=28)
+        self.download.side_effect = OSError("Network is unreachable")
+        with self.assertRaises(OSError):
+            build.extract(QC, self.cache, NOW)
+        self.assertFalse(self.record.exists())
+
+    def test_a_clean_update_replaces_the_extract_and_keeps_the_record(self):
+        self.cached()
+        self.exits(0, writes=True)
+        self.extract()
+        self.download.assert_not_called()
+        self.assertEqual(self.node_ids(), [3])
+        self.assertEqual(build.replication_state(self.pbf), (UPDATES, "4999"))
+        self.assertFalse(self.updated.exists())
+        self.assertEqual(build.last_full_download(self.record), NOW - dt.timedelta(days=3))
+        self.assertIn("sequence 4998 to 4999", self.out.getvalue())
+
+    def test_exit_0_with_no_output_means_already_current(self):
+        self.cached()
+        self.extract()
+        self.download.assert_not_called()
+        self.assertEqual(self.node_ids(), [1])
+
+    def test_any_other_exit_downloads_in_full_and_drops_a_partial_output(self):
+        for code in (1, 2, 3, 254):
+            with self.subTest(code=code):
+                self.cached()
+                self.exits(code, writes=True)
+                self.download.reset_mock()
+                self.out.seek(0)
+                self.out.truncate()
+                self.extract()
+                self.assertIn(f"update exit {code}", self.out.getvalue())
+                self.assert_downloaded("the update failed")
+
+    def test_an_update_past_its_time_limit_downloads_in_full(self):
+        self.cached()
+        self.run.side_effect = subprocess.TimeoutExpired("update", build.UPDATE_TIMEOUT_SECONDS)
+        self.extract()
+        self.assertIn("update stopped at the time limit", self.out.getvalue())
+        self.assert_downloaded("the update failed")
+
+    def test_a_header_with_no_change_files_is_never_updated(self):
+        self.cached(url="")
+        self.extract()
+        self.run.assert_not_called()
+        self.assert_downloaded("its header names no Geofabrik change files (no URL)")
+
+    def test_change_files_from_anywhere_but_geofabrik_are_never_applied(self):
+        self.cached(url="https://planet.osm.org/replication/hour/")
+        self.extract()
+        self.run.assert_not_called()
+        self.assert_downloaded("its header names no Geofabrik change files")
+
+    def test_the_trailing_slash_pyosmium_writes_back_is_accepted(self):
+        self.cached(url=UPDATES + "/")
+        self.extract()
+        self.run.assert_called_once()
+        self.download.assert_not_called()
+
+    def test_a_header_with_no_sequence_is_never_updated(self):
+        self.cached(sequence="")
+        self.extract()
+        self.run.assert_not_called()
+        self.assert_downloaded("its header has no sequence number")
+
+    def test_an_extract_that_cant_be_read_is_downloaded_in_full(self):
+        self.cached()
+        self.pbf.write_bytes(b"x" * 4096)
+        self.extract()
+        self.run.assert_not_called()
+        self.assert_downloaded("its header can't be read")
+
+    def test_a_stale_output_from_an_earlier_run_is_never_taken_for_the_update(self):
+        self.cached()
+        write_extract(self.updated, sequence="4999", node_id=9)
+        self.extract()
+        self.assertEqual(self.node_ids(), [1])
+        self.assertFalse(self.updated.exists())
+
+    def test_the_update_runs_this_interpreter_with_a_time_limit(self):
+        self.cached()
+        self.extract()
+        (command,), kwargs = self.run.call_args
+        self.assertEqual(command[:3], [sys.executable, "-c", build.UPDATER])
+        self.assertEqual(command[command.index("-o") + 1], str(self.updated))
+        self.assertEqual(command[-1], str(self.pbf))
+        self.assertEqual(kwargs, {"timeout": build.UPDATE_TIMEOUT_SECONDS})
 
 
 
