@@ -1,6 +1,6 @@
 {"schema":1,
 "region":"qc",
-"osm_timestamp":"2026-12-10T21:21:06Z",
+"osm_timestamp":"2026-12-11T21:21:20Z",
 "license":"ODbL-1.0",
 "attribution":"© OpenStreetMap contributors",
 "fuel":[
@@ -2189,6 +2189,7 @@
 {"type":"node","id":14412264005,"lat":45.5378904,"lon":-76.0179519,"tags":{"name":"Esso"}},
 {"type":"node","id":14444236546,"lat":45.5002698,"lon":-73.3812608,"tags":{"name":"Essence Costco"}},
 {"type":"node","id":14456777232,"lat":45.6205906,"lon":-73.6255549,"tags":{"name":"Shell"}},
+{"type":"node","id":14480140714,"lat":45.6652241,"lon":-73.5106646,"tags":{"name":"Esso"}},
 {"type":"way","id":26630403,"lat":45.4589862,"lon":-73.4642534,"tags":{"name":"Petro-Canada"}},
 {"type":"way","id":42686941,"lat":46.7157152,"lon":-71.2977758,"tags":{"name":"Shell"}},
 {"type":"way","id":52923512,"lat":45.5598315,"lon":-73.7271731,"tags":{"name":"Canadian Tire"}},
