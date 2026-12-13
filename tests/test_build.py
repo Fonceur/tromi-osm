@@ -160,8 +160,12 @@ class Main(unittest.TestCase):
         (self.root / "regions.json").write_text(json.dumps(regions), encoding="utf-8")
 
     def run_main(self):
-        with mock.patch.object(build, "EXTENSION", "osm"):
-            return build.main(["--pbf-dir", str(self.pbf_dir)])
+        """Keeps main's output in self.out: printed in CI, an ::error:: line annotates the run."""
+        with mock.patch.object(build, "EXTENSION", "osm"), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = build.main(["--pbf-dir", str(self.pbf_dir)])
+        self.out = out.getvalue()
+        return code
 
     def test_writes_under_the_region_code(self):
         self.regions(QC)
@@ -175,11 +179,13 @@ class Main(unittest.TestCase):
         good.write_text("last good", encoding="utf-8")
         self.regions(dict(QC, floors={"fuel": 999, "visitor_centres": 1}))
         self.assertEqual(self.run_main(), 1)
+        self.assertIn("::error::Nothing published: qc: only 5 fuel (floor 999)", self.out)
         self.assertEqual(good.read_text(encoding="utf-8"), "last good")
 
     def test_one_failed_region_publishes_no_region(self):
         self.regions(QC, dict(QC, code="on", floors={"fuel": 999, "visitor_centres": 1}))
         self.assertEqual(self.run_main(), 1)
+        self.assertIn("::error::Nothing published: on: only 5 fuel (floor 999)", self.out)
         self.assertFalse((self.root / "data").exists())
 
     def test_a_cache_dir_keeps_the_extract_and_its_record_for_the_next_run(self):
