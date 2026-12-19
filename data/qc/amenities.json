@@ -1,6 +1,6 @@
 {"schema":1,
 "region":"qc",
-"osm_timestamp":"2026-12-15T21:21:14Z",
+"osm_timestamp":"2026-12-18T21:21:19Z",
 "license":"ODbL-1.0",
 "attribution":"© OpenStreetMap contributors",
 "fuel":[
@@ -3058,7 +3058,7 @@
 {"type":"node","id":9159446711,"lat":46.2242079,"lon":-74.0458275,"tags":{"name":"Poste d'accueil du secteur du Massif"}},
 {"type":"node","id":9176360298,"lat":48.5937057,"lon":-68.2060139,"tags":{"name":"Tourisme Gaspésie"}},
 {"type":"node","id":9190177536,"lat":49.818992,"lon":-64.3527381,"tags":{"name":"Information Touristique"}},
-{"type":"node","id":9318266976,"lat":46.195732,"lon":-73.0034377,"tags":{}},
+{"type":"node","id":9318266976,"lat":46.195745,"lon":-73.0034122,"tags":{}},
 {"type":"node","id":9396882714,"lat":47.3827706,"lon":-61.8590779,"tags":{"name":"Bureau d'information touristique des Îles de la Madeleine"}},
 {"type":"node","id":9403154901,"lat":45.46105,"lon":-74.1463933,"tags":{"name":"Centre infotouristique"}},
 {"type":"node","id":9410388707,"lat":48.2367669,"lon":-65.7252205,"tags":{"name":"ZEC Petite Cascapédia"}},
