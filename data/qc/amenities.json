@@ -1,6 +1,6 @@
 {"schema":1,
 "region":"qc",
-"osm_timestamp":"2026-12-18T21:21:19Z",
+"osm_timestamp":"2026-12-22T21:21:12Z",
 "license":"ODbL-1.0",
 "attribution":"© OpenStreetMap contributors",
 "fuel":[
@@ -2190,6 +2190,7 @@
 {"type":"node","id":14456777232,"lat":45.6205906,"lon":-73.6255549,"tags":{"name":"Shell"}},
 {"type":"node","id":14480140714,"lat":45.6652241,"lon":-73.5106646,"tags":{"name":"Esso"}},
 {"type":"node","id":14485620547,"lat":45.6108099,"lon":-73.6087094,"tags":{"name":"Shell"}},
+{"type":"node","id":14504486869,"lat":46.8924137,"lon":-71.1335273,"tags":{"name":"Petro-Canada"}},
 {"type":"way","id":26630403,"lat":45.4589862,"lon":-73.4642534,"tags":{"name":"Petro-Canada"}},
 {"type":"way","id":42686941,"lat":46.7157152,"lon":-71.2977758,"tags":{"name":"Shell"}},
 {"type":"way","id":52923512,"lat":45.5598315,"lon":-73.7271731,"tags":{"name":"Canadian Tire"}},
@@ -2854,7 +2855,6 @@
 {"type":"way","id":1427828460,"lat":46.3345024,"lon":-72.5914645,"tags":{"name":"Ultramar"}},
 {"type":"way","id":1441785843,"lat":46.8458567,"lon":-71.3213239,"tags":{"name":"Irving"}},
 {"type":"way","id":1448262198,"lat":46.8921703,"lon":-71.1496026,"tags":{"name":"Crevier"}},
-{"type":"way","id":1452469981,"lat":46.8924001,"lon":-71.1335207,"tags":{"name":"Petro-Canada"}},
 {"type":"way","id":1459081948,"lat":47.8191937,"lon":-69.5611076,"tags":{"name":"Petro-Canada"}},
 {"type":"way","id":1466036962,"lat":45.6407361,"lon":-72.897491,"tags":{"name":"Shell"}},
 {"type":"way","id":1478446932,"lat":45.6442971,"lon":-72.9770824,"tags":{}},
