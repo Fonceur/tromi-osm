@@ -1,0 +1,36 @@
+name: Tests
+
+# The unit tests on a pull request, which the build workflow never runs on: a
+# Dependabot pull request, a new osmium included, was untested until merged.
+# Read-only, with no secret, and the tests read only tests/fixture.osm, so it is safe
+# on any branch. It downloads no extract and publishes nothing.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      # As the build: every package must match a hash in requirements.txt.
+      - name: Install
+        run: pip install --require-hashes -r requirements.txt
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests
